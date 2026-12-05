@@ -1,6 +1,7 @@
 
 # Import necessary libraries
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, abort
+from werkzeug.exceptions import HTTPException
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 
@@ -48,6 +49,40 @@ print(f"Vectors stored: {vectorstore.index.ntotal}")
 
 
 # ---------------------------------------------------------
+# Request validation and error handling
+# ---------------------------------------------------------
+
+def get_payload():
+    """Parse the JSON body and validate 'query' and 'k'; abort with 400 if invalid."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400, description="Request body must be a JSON object.")
+    query = data.get("query")
+    if not isinstance(query, str) or not query.strip():
+        abort(400, description="'query' must be a non-empty string.")
+    try:
+        k = int(data.get("k", 2))
+    except (TypeError, ValueError):
+        abort(400, description="'k' must be an integer.")
+    if not 1 <= k <= 20:
+        abort(400, description="'k' must be between 1 and 20.")
+    data["query"], data["k"] = query.strip(), k
+    return data
+
+
+@rag_api.errorhandler(HTTPException)
+def handle_http_error(e):
+    """Return HTTP errors (400, 404, 405...) as JSON."""
+    return jsonify({"error": e.description}), e.code
+
+
+@rag_api.errorhandler(Exception)
+def handle_unexpected_error(e):
+    """Return unexpected failures (e.g. LLM API errors) as JSON with status 500."""
+    return jsonify({"error": f"Internal server error: {type(e).__name__}: {e}"}), 500
+
+
+# ---------------------------------------------------------
 # Default route
 # ---------------------------------------------------------
 
@@ -79,7 +114,7 @@ def relevant_chunks():
     """
 
     # Get JSON data from request body
-    data = request.get_json()
+    data = get_payload()
 
     # Extract parameters
     query = data["query"]
@@ -124,7 +159,7 @@ def answer_with_relevant_chunks():
     """
 
     # Get JSON data from request body
-    data = request.get_json()
+    data = get_payload()
 
     # Extract parameters
     query = data["query"]
@@ -181,7 +216,7 @@ def answer():
     """
 
     # Get JSON data from request body
-    data = request.get_json()
+    data = get_payload()
 
     # Extract parameters
     query = data["query"]
